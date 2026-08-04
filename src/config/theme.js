@@ -1,0 +1,47 @@
+/** Player identities. Purely presentational — no gameplay values live here. */
+export const TEAMS = [
+  {
+    name: 'VOLT',
+    tag: 'P1',
+    primary: '#31d7ff',
+    secondary: '#1a6bff',
+    accent: '#b9f4ff',
+    dark: '#0a2f52',
+    portalCore: '#5df0ff',
+    projectile: '#8df6ff',
+    shield: '#5ce6ff',
+    ui: '#48e0ff',
+  },
+  {
+    name: 'EMBER',
+    tag: 'P2',
+    primary: '#ff8b3d',
+    secondary: '#ff3d7a',
+    accent: '#ffd8a8',
+    dark: '#521a12',
+    portalCore: '#ffb15d',
+    projectile: '#ffc178',
+    shield: '#ff9d5c',
+    ui: '#ff9b4d',
+  },
+];
+
+export const PALETTE = {
+  voidTop: '#3a0f52',
+  voidDeep: '#12031f',
+  voidGlow: '#b64bff',
+  islandTop: '#5fe08a',
+  islandTopAlt: '#7ef0a4',
+  islandRock: '#4a5b86',
+  islandRockDeep: '#2b3559',
+  stoneTop: '#8fa4d6',
+  stoneRock: '#48548a',
+  crystalTop: '#8ef0ff',
+  crystalRock: '#3d6ca8',
+  neutralTop: '#ffe08a',
+  neutralRock: '#8a6a4a',
+  sky0: '#16265c',
+  sky1: '#0b1130',
+  warn: '#ff5f6d',
+  good: '#5bffa8',
+};

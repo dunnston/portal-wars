@@ -1,0 +1,11 @@
+{
+  "name": "portal-wars",
+  "version": "1.0.0",
+  "description": "Portal Wars: Rift Arena — a two-player 2D floating-island arena game for the browser.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.js 5273",
+    "dev": "node server.js 5273"
+  }
+}

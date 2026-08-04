@@ -1,0 +1,92 @@
+:root {
+  --bg-deep: #070b1c;
+  --bg-edge: #02040d;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-edge);
+  /* Stop the page itself from ever scrolling / rubber-banding during play. */
+  overscroll-behavior: none;
+  touch-action: none;
+}
+
+body {
+  font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  color: #eaf2ff;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(120% 100% at 50% 0%, #12204a 0%, #070b1c 55%, #02040d 100%);
+}
+
+#game {
+  display: block;
+  image-rendering: auto;
+  /* Sized by JS to preserve the 16:9 logical arena. */
+  box-shadow: 0 0 90px rgba(60, 120, 255, 0.18), 0 0 0 1px rgba(120, 170, 255, 0.08);
+  border-radius: 6px;
+  cursor: default;
+  outline: none;
+}
+
+#game.hide-cursor { cursor: none; }
+
+#boot {
+  position: absolute;
+  font-size: 18px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: #7fb0ff;
+  opacity: 0.9;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse { 0%,100% { opacity: 0.35 } 50% { opacity: 0.95 } }
+
+#fatal {
+  position: absolute;
+  inset: 8% 12%;
+  background: rgba(10, 14, 32, 0.96);
+  border: 1px solid #ff5f6d;
+  border-radius: 12px;
+  padding: 28px 32px;
+  overflow: auto;
+  z-index: 10;
+}
+
+#fatal[hidden] { display: none; }
+
+#fatal h1 { margin: 0 0 12px; color: #ff8b95; font-size: 24px; }
+
+#fatal pre {
+  white-space: pre-wrap;
+  font: 13px/1.5 ui-monospace, Consolas, monospace;
+  color: #ffd7da;
+  max-height: 50vh;
+  overflow: auto;
+}
+
+#fatal button {
+  margin-top: 16px;
+  background: #ff5f6d;
+  border: 0;
+  color: #14060a;
+  font: 600 15px/1 "Trebuchet MS", sans-serif;
+  padding: 10px 20px;
+  border-radius: 6px;
+  cursor: pointer;
+}

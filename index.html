@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+<title>Portal Wars — Rift Arena</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3CradialGradient id='g'%3E%3Cstop offset='0' stop-color='%23ffffff'/%3E%3Cstop offset='.4' stop-color='%235df0ff'/%3E%3Cstop offset='1' stop-color='%231a3bff'/%3E%3C/radialGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='7' fill='%23070b1c'/%3E%3Cellipse cx='16' cy='16' rx='8' ry='11' fill='url(%23g)'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="game" width="1600" height="900"></canvas>
+    <div id="boot">Loading Rift Arena…</div>
+    <div id="fatal" hidden>
+      <h1>Something broke.</h1>
+      <pre id="fatal-msg"></pre>
+      <button id="fatal-reload">Reload</button>
+    </div>
+  </div>
+  <script type="module" src="./src/main.js"></script>
+  <noscript><p style="color:#fff;font:16px sans-serif;padding:2rem">Portal Wars needs JavaScript enabled.</p></noscript>
+</body>
+</html>

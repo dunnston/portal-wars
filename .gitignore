@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+
+# Local tool + editor state
+.claude/settings.local.json
+.playwright-mcp/
+.vscode/
+.idea/
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Windows screenshot captures that land in the project folder
+ScreenShots/
+
+# Logs
+*.log
+npm-debug.log*
