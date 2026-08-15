@@ -18,6 +18,7 @@ import {
   drawSetup, drawNetLobby, drawNetStatus,
 } from './ui/screens.js';
 import { text } from './engine/draw.js';
+import { loadSprites } from './engine/sprites.js';
 import { clamp } from './core/util.js';
 import { LocalSession, LockstepSession, NET_STATE } from './net/session.js';
 import { connectRoom, defaultServerUrl } from './net/transport.js';
@@ -315,6 +316,7 @@ class App {
       seed: mode === MODE.LAN ? st.net.seed : randomSeed(),
       score: [0, 0],
       roundIndex: 0,
+      history: [],            // winner per finished round, for the HUD's round track
       mods: [defaultMods(), defaultMods()],
       matchWinner: -1,
       totals: [[0, 0, 0, 0], [0, 0, 0, 0]],
@@ -338,6 +340,7 @@ class App {
     }
     this.match.score = [0, 0];
     this.match.roundIndex = 0;
+    this.match.history = [];
     this.match.mods = [defaultMods(), defaultMods()];
     this.match.matchWinner = -1;
     this.match.totals = [[0, 0, 0, 0], [0, 0, 0, 0]];
@@ -390,7 +393,10 @@ class App {
       m.totals[i][2] += st.kills;
       m.totals[i][3] += st.repairs;
     }
-    if (r && !r.draw) m.score[r.winner]++;
+    if (r && !r.draw) {
+      m.score[r.winner]++;
+      m.history[m.roundIndex] = r.winner;
+    }
     if (m.score[0] >= BALANCE.match.roundsToWin || m.score[1] >= BALANCE.match.roundsToWin) {
       m.matchWinner = m.score[0] > m.score[1] ? 0 : 1;
     }
@@ -779,7 +785,7 @@ class App {
       tags[m.netSlot] = 'YOU';
       tags[1 - m.netSlot] = 'REMOTE';
     }
-    return { localPlayers: m.localPlayers, devices: m.devices, tags };
+    return { localPlayers: m.localPlayers, devices: m.devices, tags, history: m.history };
   }
 
   renderTitle(ctx) {
@@ -838,9 +844,33 @@ class App {
 }
 
 // ---------------------------------------------------------------- bootstrap
-function boot() {
+/**
+ * Canvas `fillText` does not wait for a webfont the way the DOM does — it
+ * silently paints the fallback and never repaints. So the first frame has to
+ * wait for the faces to be resident. Bounded, because a missing font file must
+ * cost a moment of ugliness, not the whole game.
+ */
+async function waitForFonts(timeoutMs = 2500) {
+  if (!document.fonts) return;
+  const faces = [
+    '800 40px "Baloo 2"',
+    '900 20px Nunito',
+    '600 20px Nunito',
+  ];
+  try {
+    await Promise.race([
+      Promise.all(faces.map((f) => document.fonts.load(f))),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  } catch (e) {
+    console.warn('Font load failed, falling back:', e);
+  }
+}
+
+async function boot() {
   const canvas = document.getElementById('game');
   const bootEl = document.getElementById('boot');
+  await Promise.all([waitForFonts(), loadSprites()]);
   const app = new App(canvas);
   if (bootEl) bootEl.remove();
   window.PW = { app, BALANCE, UPGRADES };
@@ -861,8 +891,4 @@ document.getElementById('fatal-reload')?.addEventListener('click', () => locatio
 window.addEventListener('error', (e) => fatal(e.error || e.message));
 window.addEventListener('unhandledrejection', (e) => fatal(e.reason));
 
-try {
-  boot();
-} catch (e) {
-  fatal(e);
-}
+boot().catch(fatal);

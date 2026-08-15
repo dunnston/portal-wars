@@ -1,9 +1,13 @@
 import { ARENA_W, ARENA_H, BALANCE } from '../config/balance.js';
 import { TEAMS, PALETTE } from '../config/theme.js';
-import { hexA, roundRect, text, measure, star } from '../engine/draw.js';
-import { drawPanel, drawKeyCap } from './uiKit.js';
+import {
+  hexA, roundRect, text, measure, star, fillRoundGrad, withShadow,
+} from '../engine/draw.js';
+import { drawPanel, drawKeyCap, drawChip } from './uiKit.js';
 import { ACTION_LABELS, CONTROL_ORDER, KBM_LABELS, PAD_LABELS, DEVICE } from '../config/controls.js';
 import { drawAbilityGlyph } from './abilityBar.js';
+import { drawIcon, UPGRADE_ICON } from './icons.js';
+import { S, R, UI, UI_TEAMS, SHADOW, FONT_DISPLAY } from '../config/uiTheme.js';
 import { clamp, TAU } from '../core/util.js';
 
 // ---------------------------------------------------------------- backdrop
@@ -74,14 +78,20 @@ export function drawScrim(ctx, alpha = 0.62) {
 
 export function drawHeading(ctx, title, sub) {
   text(ctx, title, ARENA_W / 2, 96, {
-    size: 52, color: '#ffffff', align: 'center', glow: '#4fd8ff', glowBlur: 22, outline: 7,
+    size: S(52), weight: 800, font: FONT_DISPLAY, tracking: 0.02,
+    color: UI.textPrimary, align: 'center',
+    glow: 'rgba(120,190,255,.5)', glowBlur: S(26), outline: 7,
   });
-  if (sub) text(ctx, sub, ARENA_W / 2, 130, { size: 17, color: 'rgba(190,215,255,0.8)', align: 'center' });
+  if (sub) {
+    text(ctx, sub, ARENA_W / 2, 130, {
+      size: S(14), weight: 700, tracking: 0.12, color: UI.textMuted, align: 'center',
+    });
+  }
 }
 
 export function drawFooterHint(ctx, hint) {
   text(ctx, hint, ARENA_W / 2, ARENA_H - 34, {
-    size: 15, color: 'rgba(175,200,240,0.72)', align: 'center',
+    size: S(13), weight: 700, tracking: 0.1, color: UI.textMuted, align: 'center',
   });
 }
 
@@ -221,7 +231,7 @@ export function drawControls(ctx, t) {
     for (const action of CONTROL_ORDER) {
       const isAbility = ['shield', 'melee', 'grapple', 'ult', 'build'].includes(action);
       if (isAbility) {
-        drawAbilityGlyph(ctx, action === 'melee' ? 'blade' : action, x + 34, ry + 20, 11, hexA(col.color, 0.9));
+        drawAbilityGlyph(ctx, action, x + 34, ry + 20, 11, hexA(col.color, 0.9));
       }
       text(ctx, ACTION_LABELS[action], x + (isAbility ? 56 : 26), ry + 25, {
         size: 17, color: isAbility ? '#ffffff' : 'rgba(224,238,255,0.9)',
@@ -520,7 +530,8 @@ export function drawNetStatus(ctx, session) {
 
 // ----------------------------------------------------------- round results
 export function drawRoundResults(ctx, world, score, t, nextLabel) {
-  drawScrim(ctx, 0.7);
+  // Deep enough that arena terrain does not drift through the stat rows.
+  drawScrim(ctx, 0.88);
   const r = world.result;
   const winner = r && !r.draw ? r.winner : -1;
   const title = r?.draw ? 'DOUBLE ELIMINATION' : `${TEAMS[winner].name} TAKES THE ROUND`;
@@ -637,164 +648,270 @@ export function drawMatchResults(ctx, matchState, t) {
 }
 
 // --------------------------------------------------------------- upgrades
+// Screen 1E metrics.
+const CARD_W = S(344);
+const CARD_GAP = S(28);
+const CARD_PAD_X = S(26);
+const CARD_TOP = S(34);
+const CARD_BOTTOM = S(30);
+const CARD_GAP_Y = S(18);
+const TILE = S(86);
+const CARD_ICON = S(46);
+
 export function drawUpgradeScreen(ctx, state, t) {
-  drawScrim(ctx, 0.78);
+  // The upgrade phase owns the whole screen, so it gets the design's own
+  // background rather than a scrim. Cards are translucent by design, and over
+  // live arena terrain that reads as smears drifting through them.
+  ctx.save();
+  const bg = ctx.createLinearGradient(0, 0, 0, ARENA_H);
+  bg.addColorStop(0, 'rgba(10,16,48,.97)');
+  bg.addColorStop(0.55, 'rgba(16,26,68,.97)');
+  bg.addColorStop(1, 'rgba(36,26,69,.97)');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+
+  const g = ctx.createRadialGradient(ARENA_W / 2, S(270), 0, ARENA_W / 2, S(270), S(900));
+  g.addColorStop(0, 'rgba(70,130,230,.16)');
+  g.addColorStop(1, 'rgba(70,130,230,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+  ctx.restore();
+
   const active = state.activePlayer;
-  const team = TEAMS[active];
 
   if (state.phase === 'picking') {
-    drawHeading(ctx, 'CHOOSE AN UPGRADE', 'Picks stay hidden until both players have chosen');
-    text(ctx, `${team.name} — PLAYER ${active + 1}`, ARENA_W / 2, 178, {
-      size: 30, color: team.primary, align: 'center', glow: hexA(team.primary, 0.6), glowBlur: 16,
-    });
-    if (state.aiPicking) {
-      text(ctx, 'CPU is choosing…', ARENA_W / 2, 212, { size: 17, color: 'rgba(200,220,255,0.7)', align: 'center' });
-    } else if (state.hideFromOther) {
-      text(ctx, `Player ${2 - active} — look away!`, ARENA_W / 2, 212, {
-        size: 17, color: 'rgba(255,200,140,0.85)', align: 'center',
-      });
-    }
-    drawOfferCards(ctx, state.offers[active], state.cursor, team, t, 268);
-    drawFooterHint(ctx, '← →  choose      ENTER  confirm');
+    drawHeading(ctx, 'CHOOSE AN UPGRADE', 'PICKS STAY HIDDEN UNTIL BOTH PLAYERS HAVE CHOSEN');
+    drawTurnPill(ctx, state, active, S(166));
+    drawOfferCards(ctx, state.offers[active], state.cursor, active, t, S(263));
+    drawInputLegend(ctx, [['← →', 'Choose'], ['ENTER', 'Confirm']]);
     return;
   }
 
-  drawHeading(ctx, 'UPGRADES REVEALED', null);
+  drawHeading(ctx, 'UPGRADES REVEALED', 'BOTH PICKS ARE IN');
   for (let i = 0; i < 2; i++) {
-    const tm = TEAMS[i];
     const u = state.chosen[i];
-    const x = ARENA_W / 2 + (i === 0 ? -260 : 260);
-    const y = 250;
-    const w = 420;
-    const h = 210;
-    drawPanel(ctx, x - w / 2, y, w, h, { border: hexA(tm.primary, 0.6) });
-    text(ctx, tm.name, x, y + 44, { size: 24, color: tm.primary, align: 'center' });
-    text(ctx, u ? u.name : '—', x, y + 100, {
-      size: 30, color: '#ffffff', align: 'center', glow: hexA(tm.primary, 0.5), glowBlur: 14,
+    const x = ARENA_W / 2 + (i === 0 ? -1 : 1) * (CARD_W / 2 + CARD_GAP / 2);
+    drawCard(ctx, {
+      x: x - CARD_W / 2, y: S(280), u, selected: true, player: i, badge: TEAMS[i].name,
     });
-    if (u) wrapText(ctx, u.desc, x, y + 142, w - 60, 26, { size: 17, color: 'rgba(214,232,255,0.9)', align: 'center' });
   }
-  text(ctx, 'ENTER — begin next round', ARENA_W / 2, ARENA_H - 120, {
-    size: 24, color: '#ffffff', align: 'center', alpha: 0.6 + 0.4 * Math.sin(t * 4),
+  text(ctx, 'ENTER — begin next round', ARENA_W / 2, ARENA_H - S(96), {
+    size: S(20), weight: 800, font: FONT_DISPLAY, color: UI.textPrimary, align: 'center',
+    alpha: 0.6 + 0.4 * Math.sin(t * 4),
   });
+  drawInputLegend(ctx, [['ENTER', 'Next round']]);
 }
 
-function drawOfferCards(ctx, offers, cursor, team, t, y) {
-  const cw = 320;
-  const ch = 300;
-  const gap = 36;
-  const x0 = (ARENA_W - (offers.length * cw + (offers.length - 1) * gap)) / 2;
+/** VOLT · PLAYER 1 · P2 — LOOK AWAY */
+function drawTurnPill(ctx, state, active, y) {
+  const ui = UI_TEAMS[active];
+  const team = TEAMS[active];
+  const nameOpts = { size: S(20), weight: 800, font: FONT_DISPLAY, tracking: 0.04 };
+  const tagOpts = { size: S(12), weight: 800, tracking: 0.16 };
+  const warnOpts = { size: S(12), weight: 800, tracking: 0.1 };
 
-  offers.forEach((u, i) => {
-    const x = x0 + i * (cw + gap);
-    const sel = i === cursor;
-    const lift = sel ? -12 + Math.sin(t * 4) * 3 : 0;
-    drawPanel(ctx, x, y + lift, cw, ch, {
-      border: sel ? hexA(team.primary, 0.95) : 'rgba(120,150,210,0.28)',
-      borderWidth: sel ? 3 : 2,
-      fill: sel ? hexA(team.dark, 0.9) : 'rgba(8,13,32,0.85)',
-    });
-    if (sel) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const g = ctx.createLinearGradient(x, y + lift, x, y + lift + ch);
-      g.addColorStop(0, hexA(team.primary, 0.16));
-      g.addColorStop(1, hexA(team.primary, 0));
-      ctx.fillStyle = g;
-      roundRect(ctx, x, y + lift, cw, ch, 18);
-      ctx.fill();
-      ctx.restore();
-    }
-    drawUpgradeIcon(ctx, x + cw / 2, y + lift + 92, 40, sel ? team.accent : '#8fa8d0', u.icon);
-    text(ctx, u.name, x + cw / 2, y + lift + 176, {
-      size: 24, color: sel ? '#ffffff' : 'rgba(216,232,255,0.85)', align: 'center',
-    });
-    wrapText(ctx, u.desc, x + cw / 2, y + lift + 214, cw - 48, 26, {
-      size: 17, color: 'rgba(196,218,252,0.88)', align: 'center',
-    });
+  const warn = state.aiPicking ? 'CPU IS CHOOSING…'
+    : state.hideFromOther ? `P${2 - active} — LOOK AWAY` : null;
+
+  const parts = [
+    { s: team.name, o: nameOpts, c: ui.bright },
+    { s: `PLAYER ${active + 1}`, o: tagOpts, c: UI.textMuted },
+  ];
+  if (warn) parts.push({ s: warn, o: warnOpts, c: state.aiPicking ? UI.textMuted2 : UI.warning });
+
+  const gap = S(14);
+  const dot = S(5);
+  let inner = 0;
+  parts.forEach((p, i) => {
+    inner += measure(ctx, p.s, p.o);
+    if (i) inner += gap * 2 + dot;
   });
-}
 
-function drawUpgradeIcon(ctx, cx, cy, r, color, kind) {
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = 3;
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * TAU - Math.PI / 2;
-    const px = cx + Math.cos(a) * r;
-    const py = cy + Math.sin(a) * r;
-    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-  ctx.stroke();
-  ctx.globalAlpha = 0.16;
+  const padX = S(20);
+  const h = S(38);
+  const w = inner + padX * 2;
+  const x = ARENA_W / 2 - w / 2;
+
+  roundRect(ctx, x, y, w, h, R.pill);
+  ctx.fillStyle = hexA(ui.accent, 0.1);
   ctx.fill();
-  ctx.globalAlpha = 1;
-
-  const s = r * 0.5;
-  ctx.lineWidth = 2.6;
-  ctx.beginPath();
-  switch (kind) {
-    case 'clock':
-      ctx.arc(cx, cy, s, 0, TAU);
-      ctx.moveTo(cx, cy - s * 0.55); ctx.lineTo(cx, cy);
-      ctx.lineTo(cx + s * 0.5, cy + s * 0.3);
-      break;
-    case 'build':
-      ctx.moveTo(cx - s, cy + s * 0.5); ctx.lineTo(cx + s, cy + s * 0.5);
-      ctx.moveTo(cx, cy - s); ctx.lineTo(cx, cy + s * 0.1);
-      ctx.moveTo(cx - s * 0.5, cy - s * 0.45); ctx.lineTo(cx, cy - s);
-      ctx.lineTo(cx + s * 0.5, cy - s * 0.45);
-      break;
-    case 'portal':
-      ctx.ellipse(cx, cy, s * 0.68, s, 0, 0, TAU);
-      ctx.moveTo(cx + s * 0.3, cy);
-      ctx.arc(cx, cy, s * 0.3, 0, TAU);
-      break;
-    case 'wrench':
-      ctx.moveTo(cx - s * 0.75, cy + s * 0.75); ctx.lineTo(cx + s * 0.3, cy - s * 0.3);
-      ctx.moveTo(cx + s * 0.85, cy - s * 0.45);
-      ctx.arc(cx + s * 0.5, cy - s * 0.5, s * 0.45, 0.5, 5.3);
-      break;
-    case 'shield':
-      ctx.moveTo(cx, cy - s);
-      ctx.lineTo(cx + s * 0.85, cy - s * 0.4);
-      ctx.lineTo(cx + s * 0.6, cy + s * 0.7);
-      ctx.lineTo(cx, cy + s);
-      ctx.lineTo(cx - s * 0.6, cy + s * 0.7);
-      ctx.lineTo(cx - s * 0.85, cy - s * 0.4);
-      ctx.closePath();
-      break;
-    case 'grapple':
-      ctx.moveTo(cx - s * 0.9, cy + s * 0.85); ctx.lineTo(cx + s * 0.1, cy - s * 0.2);
-      ctx.moveTo(cx + s * 0.72, cy - s * 0.2);
-      ctx.arc(cx + s * 0.3, cy - s * 0.4, s * 0.45, 0.4, 5.2);
-      break;
-    case 'ammo':
-      for (let i = -1; i <= 1; i++) {
-        ctx.moveTo(cx + i * s * 0.55, cy + s * 0.8);
-        ctx.lineTo(cx + i * s * 0.55, cy - s * 0.8);
-      }
-      break;
-    case 'boot':
-      ctx.moveTo(cx - s * 0.6, cy - s * 0.8);
-      ctx.lineTo(cx - s * 0.6, cy + s * 0.45);
-      ctx.lineTo(cx + s * 0.9, cy + s * 0.45);
-      ctx.lineTo(cx + s * 0.5, cy - s * 0.1);
-      ctx.lineTo(cx - s * 0.1, cy - s * 0.1);
-      break;
-    default:
-      ctx.moveTo(cx, cy - s); ctx.lineTo(cx, cy + s * 0.9);
-      ctx.moveTo(cx - s * 0.6, cy - s * 0.35); ctx.lineTo(cx, cy - s);
-      ctx.lineTo(cx + s * 0.6, cy - s * 0.35);
-      break;
-  }
+  roundRect(ctx, x, y, w, h, R.pill);
+  ctx.strokeStyle = hexA(ui.accent, 0.35);
+  ctx.lineWidth = 1;
   ctx.stroke();
-  ctx.restore();
+
+  let cx = x + padX;
+  const cy = y + h / 2;
+  parts.forEach((p, i) => {
+    if (i) {
+      ctx.beginPath();
+      ctx.arc(cx + gap + dot / 2, cy, dot / 2, 0, TAU);
+      ctx.fillStyle = 'rgba(140,180,230,.5)';
+      ctx.fill();
+      cx += gap * 2 + dot;
+    }
+    text(ctx, p.s, cx, cy + p.o.size * 0.35, { ...p.o, color: p.c, shadow: false });
+    cx += measure(ctx, p.s, p.o);
+  });
+}
+
+function drawOfferCards(ctx, offers, cursor, player, t, y) {
+  const total = offers.length * CARD_W + (offers.length - 1) * CARD_GAP;
+  const x0 = (ARENA_W - total) / 2;
+  // One height for the row: a one-line blurb next to a two-line one would
+  // otherwise make the shorter card look like a different kind of thing.
+  const h = Math.max(...offers.map((u) => cardHeight(ctx, u)));
+  offers.forEach((u, i) => {
+    drawCard(ctx, {
+      x: x0 + i * (CARD_W + CARD_GAP), y, h, u, player,
+      selected: i === cursor, badge: i === cursor ? 'SELECTED' : null, t,
+    });
+  });
+}
+
+/**
+ * One upgrade card. Selection is a full swap of the treatment rather than an
+ * added outline, so the chosen card reads at a glance from across a couch.
+ */
+function drawCard(ctx, o) {
+  const { x, y, u, selected, player } = o;
+  const ui = UI_TEAMS[player];
+  const h = o.h || cardHeight(ctx, u);
+
+  if (selected) {
+    withShadow(ctx, SHADOW.cardSelected, () => {
+      fillRoundGrad(ctx, x, y, CARD_W, h, R.card, hexA(ui.accent, 0.24), 'rgba(11,32,64,.85)');
+    });
+    // The `0 0 0 5px accent12%` halo.
+    roundRect(ctx, x - S(5), y - S(5), CARD_W + S(10), h + S(10), R.card + S(5));
+    ctx.strokeStyle = hexA(ui.accent, 0.12);
+    ctx.lineWidth = S(5);
+    ctx.stroke();
+    roundRect(ctx, x, y, CARD_W, h, R.card);
+    ctx.strokeStyle = ui.accent;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  } else {
+    withShadow(ctx, SHADOW.card, () => {
+      fillRoundGrad(ctx, x, y, CARD_W, h, R.card, UI.cardTop, UI.cardBottom);
+    });
+    roundRect(ctx, x, y, CARD_W, h, R.card);
+    ctx.strokeStyle = UI.cardBorder;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  const cx = x + CARD_W / 2;
+  let cy = y + CARD_TOP;
+
+  // ---- icon tile
+  roundRect(ctx, cx - TILE / 2, cy, TILE, TILE, R.cardIcon);
+  if (selected) {
+    ctx.fillStyle = hexA(ui.accent, 0.16);
+    ctx.fill();
+    roundRect(ctx, cx - TILE / 2, cy, TILE, TILE, R.cardIcon);
+    ctx.strokeStyle = hexA(ui.accent, 0.5);
+  } else {
+    ctx.fillStyle = UI.cardIconBg;
+    ctx.fill();
+    roundRect(ctx, cx - TILE / 2, cy, TILE, TILE, R.cardIcon);
+    ctx.strokeStyle = UI.cardIconBorder;
+  }
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  const glyph = UPGRADE_ICON[u?.icon] || 'shield';
+  if (u) {
+    drawIcon(ctx, glyph, cx, cy + TILE / 2, CARD_ICON,
+      selected ? '#dff3ff' : UI.cardIcon,
+      selected ? hexA(ui.accent, 0.6) : null, S(10));
+  }
+  cy += TILE + CARD_GAP_Y;
+
+  // ---- title
+  const titleSize = S(27);
+  text(ctx, u ? u.name : '—', cx, cy + titleSize * 0.82, {
+    size: titleSize, weight: 800, font: FONT_DISPLAY,
+    color: selected ? UI.textPrimary : UI.textCard, align: 'center',
+  });
+  cy += titleSize * 1.1 + CARD_GAP_Y;
+
+  // ---- divider
+  roundRect(ctx, cx - S(22), cy, S(44), 2, 1);
+  ctx.fillStyle = selected ? hexA(ui.accent, 0.45) : 'rgba(130,165,220,.28)';
+  ctx.fill();
+  cy += 2 + CARD_GAP_Y;
+
+  // ---- stat line
+  if (u) {
+    const statSize = S(17);
+    text(ctx, u.desc, cx, cy + statSize * 0.9, {
+      size: statSize, weight: 800, color: UI.statPositive, align: 'center',
+    });
+    cy += statSize * 1.3 + CARD_GAP_Y;
+
+    // ---- blurb
+    wrapText(ctx, u.blurb || '', cx, cy + S(13) * 0.9, CARD_W - CARD_PAD_X * 2, S(13) * 1.5, {
+      size: S(13), weight: 600, color: selected ? UI.textMuted2 : UI.textMuted3, align: 'center',
+    });
+  }
+
+  // ---- badge notched over the top edge
+  if (o.badge) {
+    const bOpts = { size: S(10), weight: 900, tracking: 0.2 };
+    const bw = measure(ctx, o.badge, bOpts) + S(28);
+    const bh = S(22);
+    roundRect(ctx, cx - bw / 2, y - bh / 2, bw, bh, R.pill);
+    ctx.fillStyle = ui.accent;
+    ctx.fill();
+    text(ctx, o.badge, cx, y + S(4), { ...bOpts, color: ui.on, align: 'center', shadow: false });
+  }
+}
+
+/** Cards in a row must share a height, so it is measured from the tallest blurb. */
+function cardHeight(ctx, u) {
+  const lines = u?.blurb
+    ? wrapLines(ctx, u.blurb, CARD_W - CARD_PAD_X * 2, { size: S(13), weight: 600 }).length
+    : 1;
+  return CARD_TOP + TILE + CARD_GAP_Y
+    + S(27) * 1.1 + CARD_GAP_Y
+    + 2 + CARD_GAP_Y
+    + S(17) * 1.3 + CARD_GAP_Y
+    + Math.max(2, lines) * S(13) * 1.5
+    + CARD_BOTTOM;
+}
+
+/** Key chip + label pairs, pinned to the bottom of the screen. */
+function drawInputLegend(ctx, pairs) {
+  const chipOpts = { size: S(12), weight: 900 };
+  const labelOpts = { size: S(12), weight: 700, tracking: 0.16 };
+  const inner = S(10);
+  const gap = S(36);
+
+  const widths = pairs.map(([k, l]) => measure(ctx, k, chipOpts) + S(20) + inner + measure(ctx, l.toUpperCase(), labelOpts));
+  const total = widths.reduce((a, b) => a + b, 0) + gap * (pairs.length - 1);
+  let x = ARENA_W / 2 - total / 2;
+  const y = ARENA_H - S(40) - S(28);
+
+  pairs.forEach(([k, l], i) => {
+    const cw = drawChip(ctx, x, y, k);
+    text(ctx, l.toUpperCase(), x + cw + inner, y + S(28) / 2 + S(4), {
+      ...labelOpts, color: UI.textMuted, align: 'left',
+    });
+    x += widths[i] + gap;
+  });
+}
+
+/** Line-break `str` without drawing it. */
+export function wrapLines(ctx, str, maxW, opts) {
+  const out = [];
+  let line = '';
+  for (const word of String(str).split(' ')) {
+    const test = line ? `${line} ${word}` : word;
+    if (measure(ctx, test, opts) > maxW && line) { out.push(line); line = word; } else line = test;
+  }
+  if (line) out.push(line);
+  return out;
 }
 
 export function wrapText(ctx, str, x, y, maxW, lineH, opts) {

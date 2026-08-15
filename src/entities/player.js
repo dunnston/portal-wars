@@ -2,7 +2,84 @@ import { BALANCE } from '../config/balance.js';
 import { TEAMS } from '../config/theme.js';
 import { moveBody, raycast } from '../engine/physics.js';
 import { hexA, roundRect } from '../engine/draw.js';
+import { drawSprite } from '../engine/sprites.js';
 import { clamp, approach, TAU, sign } from '../core/util.js';
+
+// ------------------------------------------------------------ art metrics
+// The fighters are a hovering bot head with a detached gloved hand holding the
+// weapon. The art is drawn a little larger than the 30×44 collision box —
+// standard practice, and the hitbox is the thing balance was tuned against, so
+// it does not move.
+const HEAD_H = 52;
+const HEAD_SPRITE = ['voltHead', 'emberHead'];
+
+/**
+ * Weapons are anchored on the *glove*, not on the image: pivotX/pivotY are the
+ * centre of the trigger glove as a fraction of the sprite, measured off the
+ * art. The blaster is a two-handed pose and the *rear* hand is the anchor —
+ * anchoring on the midpoint between its hands laid the rifle across the face.
+ * Re-measure both if the art is re-exported.
+ *
+ * The two weapons are *sized* by different rules, because they are answerable
+ * to different things:
+ *
+ *  - The blaster is sized off its glove, so the hand reads at a believable
+ *    size next to the head. Nothing in the rules depends on how long the
+ *    barrel looks; shots leave from `muzzle()` regardless.
+ *  - The blade is sized off `melee.reach`, so the weapon spans the arc it
+ *    actually hits in. Sizing it by its glove too made a knife barely longer
+ *    than a fist that nonetheless cut things a body-length away — the swing
+ *    landed nowhere near where the art said it would. Its art carries a far
+ *    heavier gauntlet than the blaster's, so the fist does come out bigger;
+ *    a blade you can believe is worth more than an identical hand.
+ */
+const HAND_PX = 7.5;
+const WEAPON_ART = {
+  blaster: { pivotX: 0.2715, pivotY: 0.6579, gloveH: 29 / 76 },
+  blade: { pivotX: 0.3606, pivotY: 0.5617, tipX: 0.99, aspect: 208 / 81 },
+};
+
+/**
+ * Distance from body centre out to the floating hand, along the aim vector.
+ * Deliberately short: the hand sits over the middle of the head rather than out
+ * in front of it, so the fighter reads as one shape instead of a head towing a
+ * weapon around.
+ */
+const HAND_REACH = 8;
+
+/**
+ * How far below body centre the hand floats.
+ *
+ * The head sprite is mostly one big eye, and a weapon anchored on the body
+ * centre sits straight across it. Dropping the hand carries the weapon down to
+ * chest height, where a held weapon belongs anyway, and leaves the face
+ * readable — which matters, because the eye is the only thing telling you which
+ * way a fighter is looking.
+ */
+const HAND_DROP = 13;
+
+/**
+ * How much of the melee reach the blade spans while it is just being held, and
+ * how much further the arm pushes out at the peak of a swing.
+ *
+ * Sized to the *full* reach the gauntlet is bigger than the fighter's head, so
+ * the resting pose stops around half way and the lunge covers the rest — which
+ * is the half that matters, because the arc is only live mid-swing. Together
+ * they put the point at roughly three quarters of the reach at the instant the
+ * hit lands, with the arc smear carrying the eye the rest of the way.
+ */
+const BLADE_COVERAGE = 0.52;
+const BLADE_LUNGE = 18;
+
+// Sprite width is h * aspect and the point sits (tipX - pivotX) along it, so
+// this is just "solve for the height that puts the tip on the coverage".
+const bladeReachH = (a) => (BALANCE.melee.reach * BLADE_COVERAGE - HAND_REACH)
+  / ((a.tipX - a.pivotX) * a.aspect);
+
+const WEAPON_H = {
+  blaster: HAND_PX / WEAPON_ART.blaster.gloveH,
+  blade: bladeReachH(WEAPON_ART.blade),
+};
 
 export const PLAYER_STATE = { ALIVE: 'alive', DEAD: 'dead', ELIMINATED: 'eliminated' };
 export const WEAPON = { BLASTER: 'blaster', BLADE: 'blade' };
@@ -606,27 +683,66 @@ export class Player {
     const sy = this.squash;
     const cx = this.cx;
     const footY = this.y + this.h;
+    const flash = this.hitFlash;
 
     ctx.save();
     ctx.translate(cx, footY);
     ctx.scale(sx, sy);
     ctx.translate(-cx, -footY);
 
-    const bodyH = this.h * 0.72;
-    const bodyY = this.y + this.h - bodyH;
-    const flash = this.hitFlash;
+    this.drawHead(ctx, t, time, flash);
 
-    // Legs
-    const legSwing = Math.sin(this.runPhase) * (this.onGround ? 7 : 0);
-    const legLift = this.onGround ? 0 : 4;
-    ctx.fillStyle = t.dark;
-    for (const s of [-1, 1]) {
-      const lx = cx + s * 6.5 - 3.5 + (s > 0 ? legSwing : -legSwing) * 0.5;
-      roundRect(ctx, lx, footY - 13 + legLift, 7, 13 - legLift, 3);
-      ctx.fill();
+    ctx.restore();  // squash
+
+    // Carrying a repair kit stows the weapons — the HUD has always said so, and
+    // at this art size a rifle still in hand reads as a bug.
+    if (!this.carryingKit) {
+      if (this.weapon === WEAPON.BLADE) this.drawBlade(ctx, t, time);
+      else this.drawBlaster(ctx, t);
     }
 
-    // Body
+    if (this.carryingKit) this.drawCarriedKit(ctx, time);
+    if (this.shieldT > 0) this.drawShield(ctx, time, t);
+    if (this.spawnProtect > 0) this.drawSpawnProtection(ctx, time, t);
+    if (this.reloadT > 0) this.drawReloadRing(ctx);
+    if (this.swapT > 0) this.drawSwapRing(ctx, t);
+  }
+
+  /** The bot head, plus the ground glow and thruster wash that sell the hover. */
+  drawHead(ctx, t, time, flash) {
+    const cx = this.cx;
+    // A small idle bob so a standing fighter still reads as hovering, damped
+    // in the air where the arc is already doing that job.
+    const bob = Math.sin(time * 3.1 + this.index * 1.7) * (this.onGround ? 1.6 : 0.7);
+    const cy = this.y + this.h / 2 + bob;
+
+    // Thruster wash on whatever is underneath.
+    if (this.onGround) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createRadialGradient(cx, this.y + this.h, 0, cx, this.y + this.h, 22);
+      g.addColorStop(0, hexA(t.primary, 0.3));
+      g.addColorStop(1, hexA(t.primary, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(cx, this.y + this.h, 22, 7, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    const drawn = drawSprite(ctx, HEAD_SPRITE[this.index], cx, cy, HEAD_H, {
+      flipX: this.facing < 0,
+      flash,
+      glow: hexA(t.primary, 0.5),
+      glowBlur: 14,
+    });
+    if (!drawn) this.drawFallbackBody(ctx, t, flash);
+  }
+
+  /** Used only if the sprite never loaded — keeps the game playable. */
+  drawFallbackBody(ctx, t, flash) {
+    const bodyH = this.h * 0.72;
+    const bodyY = this.y + this.h - bodyH;
     ctx.save();
     const grad = ctx.createLinearGradient(0, bodyY, 0, bodyY + bodyH);
     grad.addColorStop(0, t.accent);
@@ -639,60 +755,33 @@ export class Player {
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.restore();
+  }
 
-    // Visor
-    const vw = 16;
-    const vx = cx - vw / 2 + this.facing * 4;
-    const vy = bodyY + 8;
-    ctx.fillStyle = 'rgba(6,12,28,0.9)';
-    roundRect(ctx, vx, vy, vw, 9, 4);
-    ctx.fill();
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = hexA(t.accent, 0.95);
-    roundRect(ctx, vx + 2 + (this.facing > 0 ? 4 : 0), vy + 2, 7, 5, 2.5);
-    ctx.fill();
-    ctx.restore();
-
-    ctx.save();
-    ctx.font = '700 11px "Trebuchet MS", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = hexA('#04101f', 0.75);
-    ctx.fillText(String(this.index + 1), cx, bodyY + bodyH - 6);
-    ctx.restore();
-
-    // Cape
-    const lean = clamp(-this.vx * 0.02, -14, 14);
-    ctx.save();
-    ctx.globalAlpha = 0.85;
-    ctx.fillStyle = hexA(t.secondary, 0.75);
-    ctx.beginPath();
-    ctx.moveTo(cx - this.facing * 10, bodyY + 4);
-    ctx.quadraticCurveTo(
-      cx - this.facing * 22 + lean, bodyY + bodyH * 0.5,
-      cx - this.facing * 12 + lean * 1.6, bodyY + bodyH * 0.95,
-    );
-    ctx.lineTo(cx - this.facing * 6, bodyY + bodyH * 0.8);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-
-    ctx.restore();  // squash
-
-    if (this.weapon === WEAPON.BLADE) this.drawBlade(ctx, t, time);
-    else this.drawBlaster(ctx, t);
-
-    if (this.carryingKit) this.drawCarriedKit(ctx, time);
-    if (this.shieldT > 0) this.drawShield(ctx, time, t);
-    if (this.spawnProtect > 0) this.drawSpawnProtection(ctx, time, t);
-    if (this.reloadT > 0) this.drawReloadRing(ctx);
-    if (this.swapT > 0) this.drawSwapRing(ctx, t);
+  /**
+   * Weapons are a detached gloved hand that floats out along the aim vector and
+   * rotates with it. Past vertical the sprite is mirrored rather than rotated
+   * through, so the gun never ends up upside down.
+   */
+  weaponTransform() {
+    const cx = this.cx + this.aimX * HAND_REACH;
+    const cy = this.cy + HAND_DROP + this.aimY * HAND_REACH;
+    return { cx, cy, flipY: Math.abs(this.aimAngle) > Math.PI / 2 };
   }
 
   drawBlaster(ctx, t) {
-    const bodyY = this.y + this.h - this.h * 0.72;
+    const { cx, cy, flipY } = this.weaponTransform();
+    const art = WEAPON_ART.blaster;
+    const ok = drawSprite(ctx, 'blaster', cx, cy, WEAPON_H.blaster, {
+      rotate: this.aimAngle,
+      flipY,
+      pivot: art.pivotX,
+      pivotY: art.pivotY,
+      flash: this.hitFlash,
+    });
+    if (ok) return;
+
     ctx.save();
-    ctx.translate(this.cx + this.aimX * 6, bodyY + this.h * 0.72 * 0.46 + this.aimY * 6);
+    ctx.translate(cx, cy);
     ctx.rotate(this.aimAngle);
     ctx.fillStyle = '#2b3557';
     roundRect(ctx, 0, -4, 24, 8, 3);
@@ -709,12 +798,16 @@ export class Player {
     let ang = this.aimAngle;
     let len = 40;
     let alpha = 1;
+    let lunge = 0;
 
     if (this.swingT > 0) {
       // Sweep the blade across the arc over the animation.
       const k = 1 - this.swingT / M.swingTime;
       ang = this.swingAngle - M.halfAngle + M.halfAngle * 2 * k;
       len = M.reach * (0.7 + 0.3 * Math.sin(k * Math.PI));
+      // …and throw the arm out with it, so the point actually gets near the
+      // far edge of the arc while the arc is live.
+      lunge = BLADE_LUNGE * Math.sin(k * Math.PI);
 
       // Arc smear
       ctx.save();
@@ -733,6 +826,21 @@ export class Player {
     } else {
       alpha = 0.95;
     }
+
+    // The hand rides the swing arc, not the aim, so the sweep and the blade
+    // stay locked together.
+    const reach = HAND_REACH + lunge;
+    const hx = this.cx + Math.cos(ang) * reach;
+    const hy = originY + HAND_DROP + Math.sin(ang) * reach;
+    const art = WEAPON_ART.blade;
+    if (drawSprite(ctx, 'blade', hx, hy, WEAPON_H.blade, {
+      rotate: ang,
+      flipY: Math.abs(ang) > Math.PI / 2,
+      pivot: art.pivotX,
+      pivotY: art.pivotY,
+      alpha,
+      flash: this.hitFlash,
+    })) return;
 
     ctx.save();
     ctx.translate(this.cx, originY);

@@ -1,4 +1,7 @@
-import { hexA, roundRect, text, measure } from '../engine/draw.js';
+import {
+  hexA, roundRect, text, measure, fillRoundGrad, withShadow, insetHighlight,
+} from '../engine/draw.js';
+import { S, R, UI, SHADOW, FONT_DISPLAY } from '../config/uiTheme.js';
 import { clamp, pointInRect } from '../core/util.js';
 
 /**
@@ -100,21 +103,24 @@ export class Menu {
       const active = i === this.index && !item.disabled;
 
       if (active) {
+        const accent = opts.accent || '#5fd8ff';
         const pulse = 0.5 + 0.5 * Math.sin(this.t * 5);
-        roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 12);
-        ctx.fillStyle = hexA(opts.accent || '#48e0ff', 0.14 + pulse * 0.07);
+        roundRect(ctx, rect.x, rect.y, rect.w, rect.h, R.tile);
+        ctx.fillStyle = hexA(accent, 0.12 + pulse * 0.06);
         ctx.fill();
-        ctx.strokeStyle = hexA(opts.accent || '#48e0ff', 0.7 + pulse * 0.3);
-        ctx.lineWidth = 2;
+        // A left rail rather than a full outline: it marks the row without
+        // boxing every line of the menu in.
+        roundRect(ctx, rect.x, rect.y + rect.h * 0.18, S(3), rect.h * 0.64, S(2));
+        ctx.fillStyle = accent;
+        ctx.fill();
+        roundRect(ctx, rect.x, rect.y, rect.w, rect.h, R.tile);
+        ctx.strokeStyle = hexA(accent, 0.45 + pulse * 0.25);
+        ctx.lineWidth = 1;
         ctx.stroke();
-
-        // Selection carets
-        text(ctx, '›', rect.x + 16, rect.y + rect.h / 2 + 8, { size: 26, color: opts.accent || '#48e0ff' });
-        text(ctx, '‹', rect.x + rect.w - 16, rect.y + rect.h / 2 + 8, { size: 26, color: opts.accent || '#48e0ff', align: 'right' });
       }
 
       const labelColor = item.disabled ? 'rgba(160,180,215,0.4)'
-        : active ? '#ffffff' : 'rgba(215,232,255,0.85)';
+        : active ? UI.textPrimary : 'rgba(215,232,255,0.85)';
       const cy = rect.y + rect.h / 2 + 7;
 
       if (item.type === 'slider') {
@@ -149,7 +155,10 @@ export class Menu {
         text(ctx, `‹ ${item.options[item.get()]} ›`, rect.x + rect.w - 36, cy,
           { size: 19, color: active ? (opts.accent || '#48e0ff') : labelColor, align: 'right' });
       } else {
-        text(ctx, item.label, x, cy, { size: item.big ? 28 : 22, color: labelColor, align: 'center' });
+        text(ctx, item.label, x, cy, {
+          size: item.big ? S(26) : S(21), weight: 800, font: FONT_DISPLAY,
+          color: labelColor, align: 'center',
+        });
       }
 
       if (item.hint && active) hint = item.hint;
@@ -157,8 +166,9 @@ export class Menu {
 
     // The hint lives below the whole list so it can never collide with a row.
     if (hint) {
-      text(ctx, hint, x, y + this.items.length * this.rowH + 18,
-        { size: 14, color: 'rgba(170,195,235,0.78)', align: 'center' });
+      text(ctx, hint, x, y + this.items.length * this.rowH + 18, {
+        size: S(13), weight: 600, color: UI.textMuted, align: 'center',
+      });
     }
     return y + this.items.length * this.rowH;
   }
@@ -168,32 +178,61 @@ export class Menu {
 
 export function drawPanel(ctx, x, y, w, h, opts = {}) {
   ctx.save();
-  roundRect(ctx, x, y, w, h, opts.radius || 18);
-  ctx.fillStyle = opts.fill || 'rgba(8,13,32,0.88)';
-  ctx.fill();
-  ctx.strokeStyle = opts.border || 'rgba(120,175,255,0.28)';
-  ctx.lineWidth = opts.borderWidth || 2;
+  const radius = opts.radius || R.card;
+  withShadow(ctx, opts.shadow === false ? null : SHADOW.card, () => {
+    if (opts.fill) {
+      roundRect(ctx, x, y, w, h, radius);
+      ctx.fillStyle = opts.fill;
+      ctx.fill();
+    } else {
+      fillRoundGrad(ctx, x, y, w, h, radius, UI.panelTop, UI.panelBottom);
+    }
+  });
+  insetHighlight(ctx, x, y, w, h, radius, 0.07);
+  roundRect(ctx, x, y, w, h, radius);
+  ctx.strokeStyle = opts.border || UI.panelBorder;
+  ctx.lineWidth = opts.borderWidth || 1;
   ctx.stroke();
   ctx.restore();
 }
 
-export function drawKeyCap(ctx, x, y, label, opts = {}) {
-  const pad = 10;
-  const size = opts.size || 15;
-  const w = Math.max(opts.minW || 34, measure(ctx, label, { size }) + pad * 2);
-  const h = opts.h || 30;
+/** Neutral key chip from the input legend. @returns its width. */
+export function drawChip(ctx, x, y, label, opts = {}) {
+  const size = opts.size || S(12);
+  const o = { size, weight: 900 };
+  const w = Math.round(measure(ctx, label, o) + S(20));
+  const h = opts.h || S(28);
   ctx.save();
-  roundRect(ctx, x, y, w, h, 6);
-  ctx.fillStyle = opts.fill || 'rgba(24,34,62,0.95)';
+  roundRect(ctx, x, y, w, h, R.chip);
+  ctx.fillStyle = opts.fill || UI.chipBg;
   ctx.fill();
-  ctx.strokeStyle = opts.border || 'rgba(150,190,255,0.5)';
-  ctx.lineWidth = 1.6;
+  roundRect(ctx, x, y, w, h, R.chip);
+  ctx.strokeStyle = opts.border || UI.chipBorder;
+  ctx.lineWidth = 1;
   ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.08)';
-  roundRect(ctx, x + 2, y + 2, w - 4, h * 0.4, 4);
-  ctx.fill();
   text(ctx, label, x + w / 2, y + h / 2 + size * 0.36, {
-    size, color: opts.color || '#dfeaff', align: 'center', shadow: false,
+    ...o, color: opts.color || UI.chipText, align: 'center', shadow: false,
+  });
+  ctx.restore();
+  return w;
+}
+
+export function drawKeyCap(ctx, x, y, label, opts = {}) {
+  const size = opts.size || S(14);
+  const pad = S(11);
+  const w = Math.max(opts.minW || S(34), Math.round(measure(ctx, label, { size, weight: 900 }) + pad * 2));
+  const h = opts.h || S(28);
+  ctx.save();
+  roundRect(ctx, x, y, w, h, R.chip);
+  ctx.fillStyle = opts.fill || UI.chipBg;
+  ctx.fill();
+  roundRect(ctx, x, y, w, h, R.chip);
+  ctx.strokeStyle = opts.border || UI.chipBorder;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  insetHighlight(ctx, x, y, w, h, R.chip, 0.1);
+  text(ctx, label, x + w / 2, y + h / 2 + size * 0.36, {
+    size, weight: 900, color: opts.color || UI.chipText, align: 'center', shadow: false,
   });
   ctx.restore();
   return w;
@@ -218,15 +257,16 @@ export function drawTitleLogo(ctx, cx, cy, t) {
   ctx.restore();
 
   text(ctx, 'PORTAL', 0, -6, {
-    size: 92, color: '#ffffff', align: 'center', baseline: 'middle',
+    size: 92, weight: 800, font: FONT_DISPLAY, color: '#ffffff', align: 'center', baseline: 'middle',
     glow: '#4fd8ff', glowBlur: 34, outline: 10, outlineColor: 'rgba(4,10,28,0.9)',
   });
   text(ctx, 'WARS', 0, 74, {
-    size: 92, color: '#ffd36e', align: 'center', baseline: 'middle',
+    size: 92, weight: 800, font: FONT_DISPLAY, color: '#ffd36e', align: 'center', baseline: 'middle',
     glow: '#ff7a3d', glowBlur: 34, outline: 10, outlineColor: 'rgba(4,10,28,0.9)',
   });
-  text(ctx, 'R I F T   A R E N A', 0, 132, {
-    size: 19, color: 'rgba(190,220,255,0.85)', align: 'center', baseline: 'middle',
+  text(ctx, 'RIFT ARENA', 0, 134, {
+    size: 18, weight: 800, tracking: 0.42, color: 'rgba(190,220,255,0.85)',
+    align: 'center', baseline: 'middle',
   });
   ctx.restore();
 }

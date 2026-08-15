@@ -1,20 +1,34 @@
 import { BALANCE } from '../config/balance.js';
-import { TEAMS } from '../config/theme.js';
 import { ABILITY_SLOTS, labelFor } from '../config/controls.js';
-import { hexA, roundRect, text } from '../engine/draw.js';
+import {
+  S, R, UI, UI_TEAMS, SHADOW, FONT_DISPLAY, FONT_UI,
+} from '../config/uiTheme.js';
+import {
+  hexA, roundRect, text, measure, fillRoundGrad, withShadow, insetHighlight,
+} from '../engine/draw.js';
 import { clamp, TAU } from '../core/util.js';
+import { drawIcon, ABILITY_ICON } from './icons.js';
 import { WEAPON } from '../entities/player.js';
 
-const SLOT = 54;
-const GAP = 10;
-const KEYCAP_H = 18;
+const TILE = S(64);
+const GAP = S(10);
+const PAD = S(14);
+const COL_GAP = S(8);
+const CAP_H = S(19);
+const CAP_PAD = S(9);
+const CAP_SIZE = S(11);
+const ICON = S(33);
+
+// Radial sweep geometry, carried across from the design's 56-unit viewBox.
+const RING_R = TILE * (24 / 56);
+const RING_W = TILE * (3 / 56);
 
 /**
  * The ability bar.
  *
  * Each slot reads: icon, the key or button that fires it (re-labelled per the
- * player's assigned device), and — while on cooldown — a greyed icon under a
- * clockwise sweep with the remaining seconds in the middle.
+ * player's assigned device), and — while on cooldown — a desaturated icon under
+ * a ring that empties as the cooldown runs, with the seconds left in the middle.
  */
 export class AbilityBar {
   constructor() {
@@ -37,7 +51,6 @@ export class AbilityBar {
             key, name: player.weapon === WEAPON.BLADE ? 'Blaster' : 'Blade',
             cd: player.swapT, max: B.melee.swapTime,
             active: player.weapon === WEAPON.BLADE,
-            glyph: player.weapon === WEAPON.BLADE ? 'gun' : 'blade',
           };
         case 'grapple':
           return {
@@ -63,222 +76,137 @@ export class AbilityBar {
     });
   }
 
+  /** @param x centre of the tray. */
   draw(ctx, player, deviceType, x, y, opts = {}) {
-    const team = TEAMS[player.index];
+    const ui = UI_TEAMS[player.index];
     const slots = AbilityBar.slotsFor(player);
-    const totalW = slots.length * SLOT + (slots.length - 1) * GAP;
-    const startX = x - totalW / 2;
+    const innerW = slots.length * TILE + (slots.length - 1) * GAP;
+    const trayW = innerW + PAD * 2;
+    const trayH = AbilityBar.height();
+    const trayX = Math.round(x - trayW / 2);
     const time = opts.time || 0;
 
-    // Backing tray — deliberately faint so the arena still reads through it.
-    ctx.save();
-    roundRect(ctx, startX - 10, y - 8, totalW + 20, SLOT + KEYCAP_H + 14, 12);
-    ctx.fillStyle = 'rgba(6,10,26,0.38)';
-    ctx.fill();
-    ctx.strokeStyle = hexA(team.primary, 0.16);
-    ctx.lineWidth = 1.2;
+    withShadow(ctx, SHADOW.tray, () => {
+      fillRoundGrad(ctx, trayX, y, trayW, trayH, R.tray, ui.trayTop, ui.trayBottom);
+    });
+    roundRect(ctx, trayX, y, trayW, trayH, R.tray);
+    ctx.strokeStyle = hexA(ui.accent, 0.3);
+    ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.restore();
 
+    const sx = trayX + PAD;
     for (let i = 0; i < slots.length; i++) {
-      this._drawSlot(ctx, slots[i], team, deviceType, startX + i * (SLOT + GAP), y, time);
+      this._drawSlot(ctx, slots[i], ui, deviceType, sx + i * (TILE + GAP), y + PAD, time);
     }
 
     if (opts.label) {
-      text(ctx, opts.label, x, y + SLOT + KEYCAP_H + 26, {
-        size: 13, color: hexA(team.primary, 0.85), align: 'center',
+      text(ctx, opts.label, x, y + trayH + S(22), {
+        size: S(13), color: hexA(ui.accent, 0.85), align: 'center', weight: 800,
       });
     }
   }
 
-  _drawSlot(ctx, slot, team, deviceType, x, y, time) {
-    const frac = slot.max > 0 ? clamp(slot.cd / slot.max, 0, 1) : 0;
+  _drawSlot(ctx, slot, ui, deviceType, x, y, time) {
+    const remaining = slot.max > 0 ? clamp(slot.cd / slot.max, 0, 1) : 0;
     const ready = slot.cd <= 0;
-    const cx = x + SLOT / 2;
-    const cy = y + SLOT / 2;
+    const cx = x + TILE / 2;
+    const cy = y + TILE / 2;
+    const charged = slot.ultimate && ready;
 
     ctx.save();
 
-    // Body
-    roundRect(ctx, x, y, SLOT, SLOT, 12);
-    if (slot.active) {
-      const g = ctx.createLinearGradient(x, y, x, y + SLOT);
-      g.addColorStop(0, hexA(team.primary, 0.55));
-      g.addColorStop(1, hexA(team.dark, 0.9));
-      ctx.fillStyle = g;
-    } else {
-      ctx.fillStyle = ready ? hexA(team.dark, 0.88) : 'rgba(12,17,34,0.9)';
-    }
-    ctx.fill();
+    // ---- tile
+    withShadow(ctx, SHADOW.tile, () => {
+      if (!ready) {
+        fillRoundGrad(ctx, x, y, TILE, TILE, R.tile, ui.cdTop, ui.cdBottom);
+      } else if (slot.active) {
+        fillRoundGrad(ctx, x, y, TILE, TILE, R.tile, hexA(ui.accent, 0.42), ui.tileBottom);
+      } else {
+        fillRoundGrad(ctx, x, y, TILE, TILE, R.tile, ui.tileTop, ui.tileBottom);
+      }
+    });
 
-    // Ultimate slots get a brighter frame when charged — they should read as
-    // "you have something big available" from across the screen.
-    const charged = slot.ultimate && ready;
-    ctx.strokeStyle = slot.active ? '#ffffff'
-      : charged ? hexA('#ffd36e', 0.7 + 0.3 * Math.sin(time * 5))
-        : ready ? hexA(team.primary, 0.8) : 'rgba(110,130,170,0.32)';
-    ctx.lineWidth = slot.active || charged ? 3 : 1.8;
+    if (ready) insetHighlight(ctx, x, y, TILE, TILE, R.tile, ui.tileInset);
+
+    roundRect(ctx, x, y, TILE, TILE, R.tile);
+    ctx.strokeStyle = !ready ? hexA(ui.accent, 0.22)
+      : slot.active ? '#ffffff'
+        : charged ? hexA(ui.bright, 0.7 + 0.3 * Math.sin(time * 5))
+          : hexA(ui.accent, 0.5);
+    ctx.lineWidth = slot.active || charged ? 2 : 1;
     ctx.stroke();
 
+    // A charged ultimate has to read as "you are holding something big" from
+    // the other side of the screen, so it gets a slow breathing wash.
     if (charged) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = 0.12 + 0.1 * Math.sin(time * 5);
-      roundRect(ctx, x, y, SLOT, SLOT, 12);
-      ctx.fillStyle = '#ffd36e';
+      ctx.globalAlpha = 0.08 + 0.07 * Math.sin(time * 5);
+      roundRect(ctx, x, y, TILE, TILE, R.tile);
+      ctx.fillStyle = ui.bright;
       ctx.fill();
       ctx.restore();
     }
 
-    // Icon — greyed while on cooldown
-    ctx.save();
-    ctx.globalAlpha = ready ? 1 : 0.3;
-    drawAbilityGlyph(ctx, slot.glyph || slot.key, cx, cy - 2, 17,
-      ready ? (slot.ultimate ? '#ffd36e' : team.accent) : '#93a6c9');
-    ctx.restore();
+    // ---- glyph
+    const id = ABILITY_ICON[slot.key] || slot.key;
+    if (ready) {
+      drawIcon(ctx, id, cx, cy, ICON, ui.icon, hexA(ui.accent, 0.5), S(7));
+    } else {
+      drawIcon(ctx, id, cx, cy, ICON, UI.disabledIcon);
+    }
 
-    // Clockwise cooldown sweep
-    if (frac > 0) {
+    // ---- cooldown ring: drawn arc is the time *left*, so it empties
+    if (remaining > 0) {
       ctx.save();
-      roundRect(ctx, x, y, SLOT, SLOT, 12);
-      ctx.clip();
-      ctx.fillStyle = 'rgba(4,8,20,0.66)';
+      ctx.lineWidth = RING_W;
+      ctx.strokeStyle = hexA(ui.accent, 0.12);
       ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.arc(cx, cy, SLOT, -Math.PI / 2, -Math.PI / 2 + TAU * frac);
-      ctx.closePath();
-      ctx.fill();
+      ctx.arc(cx, cy, RING_R, 0, TAU);
+      ctx.stroke();
 
-      // Leading edge of the sweep
-      ctx.strokeStyle = hexA(team.accent, 0.5);
-      ctx.lineWidth = 2;
-      const a = -Math.PI / 2 + TAU * frac;
+      ctx.strokeStyle = ui.accent;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + Math.cos(a) * SLOT, cy + Math.sin(a) * SLOT);
+      ctx.arc(cx, cy, RING_R, -Math.PI / 2, -Math.PI / 2 + TAU * remaining);
       ctx.stroke();
       ctx.restore();
 
-      const secs = slot.cd >= 10 ? Math.ceil(slot.cd) : slot.cd.toFixed(1);
-      text(ctx, String(secs), cx, cy + 7, {
-        size: 20, color: '#e8f1ff', align: 'center', outline: 4,
+      const secs = slot.cd >= 10 ? String(Math.ceil(slot.cd)) : slot.cd.toFixed(1);
+      text(ctx, secs, cx, cy + S(6), {
+        size: S(17), weight: 900, font: FONT_DISPLAY, color: UI.textCooldown,
+        align: 'center', outline: S(4), outlineColor: 'rgba(0,0,0,.8)',
       });
     }
 
-    // Keycap
+    // ---- key cap
     const label = labelFor(deviceType, slot.key);
-    const kw = Math.max(34, label.length * 8 + 14);
-    roundRect(ctx, cx - kw / 2, y + SLOT + 4, kw, KEYCAP_H, 5);
-    ctx.fillStyle = ready ? hexA(team.primary, 0.9) : 'rgba(60,74,104,0.85)';
+    const capOpts = { size: CAP_SIZE, weight: 900, tracking: 0.1, font: FONT_UI };
+    const kw = Math.round(measure(ctx, label, capOpts) + CAP_PAD * 2);
+    const kx = Math.round(cx - kw / 2);
+    const ky = y + TILE + COL_GAP;
+    roundRect(ctx, kx, ky, kw, CAP_H, R.bar);
+    ctx.fillStyle = ready ? ui.accent : hexA(ui.accent, 0.14);
     ctx.fill();
-    text(ctx, label, cx, y + SLOT + 4 + KEYCAP_H - 6, {
-      size: 12, color: ready ? '#06101f' : '#c3d2ea', align: 'center', shadow: false,
+    text(ctx, label, cx, ky + CAP_H / 2 + CAP_SIZE * 0.36, {
+      ...capOpts, color: ready ? ui.on : UI.disabledKeyText, align: 'center', shadow: false,
     });
 
     ctx.restore();
   }
 
   static width() {
-    return ABILITY_SLOTS.length * SLOT + (ABILITY_SLOTS.length - 1) * GAP;
+    return ABILITY_SLOTS.length * TILE + (ABILITY_SLOTS.length - 1) * GAP + PAD * 2;
   }
 
-  static height() { return SLOT + KEYCAP_H + 14; }
+  static height() { return PAD * 2 + TILE + COL_GAP + CAP_H; }
 }
 
+/**
+ * Standalone glyph draw, used by the controls screen.
+ * Kept on the ability-bar's key vocabulary so callers don't need to know the
+ * icon ids.
+ */
 export function drawAbilityGlyph(ctx, kind, cx, cy, r, color) {
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = 2.4;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-
-  switch (kind) {
-    case 'shield':
-      ctx.moveTo(cx, cy - r);
-      ctx.lineTo(cx + r * 0.85, cy - r * 0.42);
-      ctx.lineTo(cx + r * 0.62, cy + r * 0.68);
-      ctx.lineTo(cx, cy + r);
-      ctx.lineTo(cx - r * 0.62, cy + r * 0.68);
-      ctx.lineTo(cx - r * 0.85, cy - r * 0.42);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.globalAlpha = 0.3;
-      ctx.fill();
-      break;
-
-    case 'blade':
-      ctx.moveTo(cx - r * 0.75, cy + r * 0.8);
-      ctx.lineTo(cx - r * 0.35, cy + r * 0.4);
-      ctx.moveTo(cx - r * 0.5, cy + r * 0.5);
-      ctx.lineTo(cx + r * 0.55, cy - r * 0.55);
-      ctx.lineTo(cx + r * 0.85, cy - r * 0.9);
-      ctx.lineTo(cx + r * 0.6, cy - r * 0.2);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.globalAlpha = 0.3;
-      ctx.fill();
-      break;
-
-    case 'gun':
-      ctx.moveTo(cx - r * 0.85, cy - r * 0.3);
-      ctx.lineTo(cx + r * 0.85, cy - r * 0.3);
-      ctx.lineTo(cx + r * 0.85, cy + r * 0.15);
-      ctx.lineTo(cx - r * 0.2, cy + r * 0.15);
-      ctx.lineTo(cx - r * 0.45, cy + r * 0.8);
-      ctx.lineTo(cx - r * 0.85, cy + r * 0.8);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.globalAlpha = 0.3;
-      ctx.fill();
-      break;
-
-    case 'grapple':
-      ctx.moveTo(cx - r * 0.9, cy + r * 0.85);
-      ctx.lineTo(cx + r * 0.05, cy - r * 0.15);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(cx + r * 0.35, cy - r * 0.42, r * 0.5, 0.45, 5.3);
-      ctx.stroke();
-      break;
-
-    case 'ult': {
-      // Funnel + bolt
-      for (let i = 0; i < 4; i++) {
-        const w = r * (0.95 - i * 0.2);
-        const yy = cy - r * 0.85 + (i * r * 1.4) / 3.2;
-        ctx.moveTo(cx - w, yy);
-        ctx.lineTo(cx + w, yy);
-      }
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(cx + r * 0.15, cy - r * 0.5);
-      ctx.lineTo(cx - r * 0.2, cy + r * 0.15);
-      ctx.lineTo(cx + r * 0.1, cy + r * 0.15);
-      ctx.lineTo(cx - r * 0.15, cy + r * 0.95);
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      break;
-    }
-
-    case 'build':
-      ctx.moveTo(cx - r * 0.9, cy + r * 0.55);
-      ctx.lineTo(cx + r * 0.9, cy + r * 0.55);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - r * 0.9);
-      ctx.lineTo(cx, cy + r * 0.05);
-      ctx.moveTo(cx - r * 0.35, cy - r * 0.3);
-      ctx.lineTo(cx, cy + r * 0.1);
-      ctx.lineTo(cx + r * 0.35, cy - r * 0.3);
-      ctx.stroke();
-      break;
-
-    default:
-      ctx.arc(cx, cy, r * 0.7, 0, TAU);
-      ctx.stroke();
-      break;
-  }
-  ctx.restore();
+  drawIcon(ctx, ABILITY_ICON[kind] || kind, cx, cy, r * 2, color);
 }

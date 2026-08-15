@@ -1,14 +1,34 @@
 /**
- * audio.js — everything is synthesized at runtime with WebAudio. No external
- * files, no licensing questions, and the whole palette is a few hundred lines.
+ * audio.js — every sound effect is synthesized at runtime with WebAudio, so the
+ * whole sfx palette is a few hundred lines and no files ship with it.
  *
- * Graph:  [voice] -> sfxGain  ┐
- *         [music] -> musicGain ┴-> masterGain -> compressor -> destination
+ * The music is the exception: two authored tracks, routed through the same
+ * music bus as the synthesized loop that preceded them. That loop is still
+ * here and still correct — if a track fails to load, playback falls straight
+ * back to it rather than leaving the game silent.
+ *
+ * Graph:  [voice]     -> sfxGain   ┐
+ *         [track|loop] -> musicGain ┴-> masterGain -> compressor -> destination
  */
 
 const NOTE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const hz = (semisFromA4) => 440 * Math.pow(2, semisFromA4 / 12);
 const n = (name, oct) => hz(NOTE[name] + (oct - 4) * 12);
+
+const MUSIC_DIR = './Music/';
+const MUSIC_TRACKS = {
+  menu: 'Portal Drift.mp3',
+  battle: 'Portal Clash.mp3',
+};
+const CROSSFADE = 0.9;        // seconds; long enough to not sound like a cut
+
+/**
+ * Trim on the tracks. The music bus was levelled for the synthesized loop,
+ * whose peaks sit around a tenth of full scale; a mastered mp3 arrives near
+ * full scale, so without this the music lands several times louder than the
+ * game and buries the sound effects.
+ */
+const TRACK_GAIN = 0.45;
 
 export class AudioManager {
   constructor(settings) {
@@ -20,6 +40,8 @@ export class AudioManager {
     this.musicStep = 0;
     this.musicIntensity = 0;
     this.musicPlaying = false;
+    this.musicMode = null;
+    this.tracks = null;
     this._lastPlay = new Map();
   }
 
@@ -55,6 +77,7 @@ export class AudioManager {
 
       this.applyVolumes();
       this.ready = true;
+      this._loadTracks();
     } catch (e) {
       console.warn('Audio unavailable:', e);
       this.ready = false;
@@ -334,15 +357,112 @@ export class AudioManager {
 
   // ------------------------------------------------------------------- music
   /**
-   * A tiny sequencer: two-bar bass/arp loop whose tempo, filter and layers
-   * follow `intensity` (0 = menu, 1 = overtime).
+   * Each track gets its own element and gain, wired up once and left alone.
+   * Switching modes is then only a pair of gain ramps, which is what makes the
+   * menu → battle handover a crossfade rather than a cut.
+   *
+   * A track that cannot load is marked `failed`; `startMusic` treats that mode
+   * as having no track and drops through to the synthesized loop.
    */
+  _loadTracks() {
+    if (this.tracks || !this.ctx) return;
+    this.tracks = {};
+    for (const [mode, file] of Object.entries(MUSIC_TRACKS)) {
+      const el = new Audio(MUSIC_DIR + encodeURIComponent(file));
+      el.loop = true;
+      el.preload = 'auto';
+      const track = { el, gain: this.ctx.createGain(), failed: false, stopTimer: null };
+      track.gain.gain.value = 0;
+      try {
+        this.ctx.createMediaElementSource(el).connect(track.gain);
+        track.gain.connect(this.music);
+      } catch {
+        // Older Safari throws if the element is reused; treat it as a miss.
+        track.failed = true;
+      }
+      el.addEventListener('error', () => {
+        console.warn(`music track failed to load: ${file}`);
+        track.failed = true;
+        // Only rescue the mode we are actually in — otherwise a failed battle
+        // track would interrupt the menu.
+        if (this.musicMode === mode && this.musicPlaying) this._startLoop();
+      });
+      this.tracks[mode] = track;
+    }
+  }
+
+  /** @returns {{el:HTMLAudioElement,gain:GainNode}|null} playable track, if any. */
+  _track(mode) {
+    const t = this.tracks && this.tracks[mode];
+    return t && !t.failed ? t : null;
+  }
+
   startMusic(mode = 'menu') {
     if (!this.ready) return;
-    this.stopMusic();
     this.musicMode = mode;
-    this.musicStep = 0;
     this.musicPlaying = true;
+
+    const wanted = this._track(mode);
+    if (!wanted) {
+      // Only this mode's track is missing — anything still playing belongs to
+      // the mode we are leaving, so it has to go down before the loop comes up.
+      if (this.tracks) for (const track of Object.values(this.tracks)) this._fadeOut(track);
+      this._startLoop();
+      return;
+    }
+
+    this._stopLoop();
+    const t = this.now;
+    for (const [m, track] of Object.entries(this.tracks)) {
+      if (track.failed) continue;
+      if (track.stopTimer) { clearTimeout(track.stopTimer); track.stopTimer = null; }
+      if (m === mode) {
+        // Coming in from silence, take it from the top — every match should
+        // open on the same bar rather than wherever the last one left off.
+        if (track.gain.gain.value < 0.01) {
+          try { track.el.currentTime = 0; } catch { /* not seekable yet */ }
+        }
+        track.gain.gain.cancelScheduledValues(t);
+        track.gain.gain.setValueAtTime(track.gain.gain.value, t);
+        track.gain.gain.linearRampToValueAtTime(TRACK_GAIN, t + CROSSFADE * 0.6);
+        track.el.play().catch(() => { /* gesture came too early; next one wins */ });
+      } else {
+        this._fadeOut(track);
+      }
+    }
+  }
+
+  stopMusic() {
+    this.musicPlaying = false;
+    this._stopLoop();
+    if (!this.tracks) return;
+    for (const track of Object.values(this.tracks)) this._fadeOut(track);
+  }
+
+  /** Ramp a track down and only pause it once it is silent. */
+  _fadeOut(track) {
+    if (track.failed) return;
+    const t = this.now;
+    track.gain.gain.cancelScheduledValues(t);
+    track.gain.gain.setValueAtTime(track.gain.gain.value, t);
+    track.gain.gain.linearRampToValueAtTime(0, t + CROSSFADE);
+    if (track.stopTimer) clearTimeout(track.stopTimer);
+    track.stopTimer = setTimeout(() => {
+      track.stopTimer = null;
+      track.el.pause();
+    }, CROSSFADE * 1000 + 60);
+  }
+
+  setIntensity(v) { this.musicIntensity = Math.max(0, Math.min(1, v)); }
+
+  /**
+   * The original two-bar bass/arp sequencer, whose tempo, filter and layers
+   * follow `intensity` (0 = menu, 1 = overtime). Now only the fallback for a
+   * track that would not load.
+   */
+  _startLoop() {
+    if (!this.ready || this.musicTimer) return;
+    this.musicStep = 0;
     const tick = () => {
       if (!this.musicPlaying) return;
       this._musicStep();
@@ -352,12 +472,9 @@ export class AudioManager {
     tick();
   }
 
-  stopMusic() {
-    this.musicPlaying = false;
+  _stopLoop() {
     if (this.musicTimer) { clearTimeout(this.musicTimer); this.musicTimer = null; }
   }
-
-  setIntensity(v) { this.musicIntensity = Math.max(0, Math.min(1, v)); }
 
   _musicStep() {
     if (!this.ready) return;
