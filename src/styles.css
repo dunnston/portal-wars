@@ -1,3 +1,24 @@
+/*
+ * Self-hosted rather than pulled from a CDN: the game is served off a local
+ * node process and is expected to work with no internet at all. Both files are
+ * the latin variable subset, ~35KB each, so the whole weight range is one fetch.
+ */
+@font-face {
+  font-family: "Baloo 2";
+  src: url("../assets/fonts/baloo2-latin-var.woff2") format("woff2");
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Nunito";
+  src: url("../assets/fonts/nunito-latin-var.woff2") format("woff2");
+  font-weight: 200 1000;
+  font-style: normal;
+  font-display: block;
+}
+
 :root {
   --bg-deep: #070b1c;
   --bg-edge: #02040d;
@@ -18,7 +39,7 @@ html, body {
 }
 
 body {
-  font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  font-family: Nunito, "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
   color: #eaf2ff;
   user-select: none;
   -webkit-user-select: none;

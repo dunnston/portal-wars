@@ -1,4 +1,5 @@
 import { TAU } from '../core/util.js';
+import { FONT_UI } from '../config/uiTheme.js';
 
 export function roundRect(ctx, x, y, w, h, r) {
   const rr = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
@@ -65,9 +66,13 @@ export function mixHex(a, b, t) {
 
 export function text(ctx, str, x, y, opts = {}) {
   ctx.save();
-  ctx.font = `${opts.weight || 700} ${opts.size || 20}px ${opts.font || '"Trebuchet MS", "Segoe UI", sans-serif'}`;
+  ctx.font = `${opts.weight || 700} ${opts.size || 20}px ${opts.font || FONT_UI}`;
   ctx.textAlign = opts.align || 'left';
   ctx.textBaseline = opts.baseline || 'alphabetic';
+  if (opts.tracking) {
+    // Canvas letterSpacing needs a CSS length; the design specs it in em.
+    ctx.letterSpacing = `${(opts.tracking * (opts.size || 20)).toFixed(2)}px`;
+  }
   if (opts.shadow !== false) {
     ctx.lineJoin = 'round';
     ctx.lineWidth = opts.outline || 4;
@@ -86,10 +91,44 @@ export function text(ctx, str, x, y, opts = {}) {
 
 export function measure(ctx, str, opts = {}) {
   ctx.save();
-  ctx.font = `${opts.weight || 700} ${opts.size || 20}px ${opts.font || '"Trebuchet MS", "Segoe UI", sans-serif'}`;
+  ctx.font = `${opts.weight || 700} ${opts.size || 20}px ${opts.font || FONT_UI}`;
+  if (opts.tracking) ctx.letterSpacing = `${(opts.tracking * (opts.size || 20)).toFixed(2)}px`;
   const w = ctx.measureText(str).width;
   ctx.restore();
   return w;
+}
+
+/** Fill a rounded rect with a vertical two-stop gradient. */
+export function fillRoundGrad(ctx, x, y, w, h, r, top, bottom) {
+  roundRect(ctx, x, y, w, h, r);
+  ctx.fillStyle = vGradient(ctx, x, y, w, h, top, bottom);
+  ctx.fill();
+}
+
+/**
+ * Run `fn` with a drop shadow applied, then clear it.
+ * Canvas shadows apply per-draw-call, so a panel wanting one shadow rather than
+ * one per element has to be painted inside a single call.
+ */
+export function withShadow(ctx, shadow, fn) {
+  ctx.save();
+  if (shadow) {
+    ctx.shadowColor = shadow.color;
+    ctx.shadowBlur = shadow.blur;
+    ctx.shadowOffsetY = shadow.y || 0;
+  }
+  fn();
+  ctx.restore();
+}
+
+/** The `inset 0 1px 0 rgba(255,255,255,a)` top highlight, as a hairline. */
+export function insetHighlight(ctx, x, y, w, h, r, alpha) {
+  ctx.save();
+  roundRect(ctx, x, y, w, h, r);
+  ctx.clip();
+  ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+  ctx.fillRect(x, y, w, 1);
+  ctx.restore();
 }
 
 /** Horizontal meter with a lagging "damage ghost" segment. */

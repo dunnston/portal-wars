@@ -85,3 +85,100 @@ and portals were melting in under 20 seconds. Retuned the portal (280 → 400 HP
 125/125 headless assertions. Zero console errors. A two-browser LAN match stayed
 bit-identical across 1800+ frames of live combat — positions, health, portals,
 weapon states and shot counts all matching, no desync flags.
+
+---
+
+# v2.1 — UI modernisation pass (branch `feat/ui-modern-polish`)
+
+Implements the `Portal Wars UI` design handoff: icon treatment **1A**, HUD
+**1D**, upgrade screen **1E**. Main menu explicitly out of scope.
+
+Design frame is 1480×832; the arena is 1600×900 — the same 16:9, so every
+design value is scaled by a single factor (`S()` in `config/uiTheme.js`).
+
+## Plan
+- [x] Self-host Baloo 2 + Nunito (latin subset, variable) and gate first frame
+      on font load so canvas text never draws in the fallback face
+- [x] `config/uiTheme.js` — design tokens, scale helper, per-player UI palette
+- [x] `ui/icons.js` — the 9 handoff glyphs as SVG path data rendered through
+      `Path2D`, plus `clock` / `wrench` / `ammo` authored to match, sprite-cached
+- [x] Ability bar → 1A/1D: 64px tiles, key caps, radial cooldown sweep
+- [x] HUD status plates → 1D: header + round dots, health, portal integrity,
+      ammo pips, caption. Keep every game-only state (respawn, eliminated,
+      protected, portal destroyed, blade, reload, repair kit)
+- [x] HUD centre → 1D: ROUND label, tabular timer, diamond round track
+- [x] Upgrade screen → 1E: heading, turn pill, 3 cards, input legend
+- [x] Shared surfaces (panels, key caps, menu rows, headings) onto the same
+      tokens so the un-designed screens don't read as a different game
+- [x] Verify: headless test suite green, zero console errors, screenshots of
+      HUD + upgrade screen
+
+## Characters (added mid-pass)
+- [x] Trim + downscale the four reference images into `assets/sprites`
+      (5.7MB of raw art → 170KB of game sprites)
+- [x] `engine/sprites.js` — loader, silhouette cache for the damage flash,
+      glove-anchored `drawSprite`
+- [x] Fighters are a hovering bot head with a detached gloved hand; body, legs
+      and cape removed. Hitbox stays 30×44, so balance is untouched
+- [x] Weapons anchored and scaled off the *glove*, not the image, so the hand is
+      identical in size and position whichever weapon is out (`HAND_PX`)
+- [x] Carrying a repair kit now actually hides the weapon, matching the HUD
+
+### Known trade-off (superseded)
+The two weapon images are framed at very different zoom levels — the blaster is
+a long rifle in small hands, the blade a short knife in a large fist. Matching
+the glove (which is what makes the character read as one person) therefore makes
+the knife small relative to its 84px melee reach. `HAND_PX` in `player.js` is
+the single dial. Re-exporting the knife art at the blaster's zoom would let both
+read well at the same hand size.
+
+## Weapon framing + authored music (this pass)
+- [x] Blaster and blade hands drop to chest height (`HAND_DROP`) — anchored on
+      the body centre, both weapons lay straight across the eye, and the eye is
+      the only thing that says which way a fighter is facing
+- [x] Blade sized off `melee.reach` instead of its glove, resolving the trade-off
+      noted above: ~2.2× bigger, and it lunges (`BLADE_LUNGE`) through the swing so the
+      point is out near the far edge of the arc while the arc is live
+- [x] `Music/Portal Drift.mp3` on the menus, `Music/Portal Clash.mp3` in a match,
+      crossfaded on the mode change; the synthesized loop stays as the fallback
+      for a track that will not load
+- [x] `.mp3` / `.ogg` added to the server's MIME table
+- [x] Verify: in-game screenshots at rest and mid-swing, crossfade and fallback
+      both exercised in the running game, zero console errors
+
+
+## Tornado ultimate → authored art
+- [x] Baked `blue-tornado.png` / `red-tornado.png` (3×3 reference sheets, 1.6MB
+      each) down to `tornado-blue.png` / `tornado-red.png` — 450KB each, 6
+      frames on a 3×2 grid: 5 spin cells ordered by silhouette similarity, then
+      the lightning-strike cell
+- [x] Stripped the dark semi-transparent speckle the references are covered in
+      (faint + near-black = noise; the funnel's own dark interior is opaque, so
+      it survives), re-packed each frame bottom-centred on a uniform cell
+- [x] Downscaled 0.65 and posterised to 6 bits — at the size this draws in game
+      it is indistinguishable from native, at a quarter of the bytes
+- [x] `engine/sprites.js` grew grid-sheet support: `drawFrame` / `frameCount`,
+      cell size divided out of the image so the two sheets need not match
+- [x] `Vortex` draws the funnel as wide as `contains()` reaches, so the art and
+      the pull agree. Telegraph tell, orbiting debris and the bolts all stay —
+      the eye gradient, spiral arms and rim they duplicated are gone
+- [x] The column straddles the fighters (`drawBehind` under, a 0.34 veil over),
+      so a victim held in the eye reads as inside the storm
+- [x] Frames cross-dissolve rather than cut: the references are variants, not a
+      registered cycle (up to a quarter of the silhouette moves between any
+      two), so a hard cut flickers. Held flat then crossed late, which keeps
+      each frame crisp
+- [x] Strike cell punched in additively while a bolt is live
+- [x] Fallback eye + rim if the sheet never loads, matching how the fighter
+      sprites and the music tracks degrade
+- [x] Verify: 125/125 harness tests, zero console errors, in-game screenshots of
+      every phase and of both team colours
+
+### Loose ends
+- `assets/sprites` still holds ~10MB of raw reference art (the four ChatGPT
+  exports, `future-gun.png`, and the two tornado sheets). Nothing loads them —
+  the manifest only names the baked files — but they will go into the repo if
+  committed. Worth moving to an unversioned `art/` folder.
+- `src/entities/tornado.js` is dead: nothing has imported it since the ultimate
+  became `Vortex`, and it is now the second procedural funnel in the tree that
+  does not draw.

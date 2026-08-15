@@ -1,9 +1,44 @@
 import { BALANCE } from '../config/balance.js';
 import { TEAMS } from '../config/theme.js';
 import { hexA } from '../engine/draw.js';
+import { drawFrame } from '../engine/sprites.js';
 import { TAU, clamp } from '../core/util.js';
 
 export const VORTEX_PHASE = { TELEGRAPH: 'telegraph', SUCK: 'suck', STORM: 'storm', DONE: 'done' };
+
+// ------------------------------------------------------------- funnel art
+const FUNNEL_SPRITE = ['tornadoBlue', 'tornadoRed'];
+const SPIN_FRAMES = 5;          // sheet cells 0-4; cell 5 is the lightning strike
+const STRIKE_FRAME = 5;
+
+/**
+ * The funnel is drawn as wide as the pull is: the sprite's width is the
+ * diameter that `contains()` tests, so what you see is the thing that grabs
+ * you. It runs taller than that circle — cloud above, tip below — which is
+ * what makes it read as a tornado passing through the point rather than a
+ * disc painted on the sky.
+ */
+const FUNNEL_WIDTH = 2.06;      // × radius
+
+/**
+ * The nine reference frames are variants rather than a registered cycle — up
+ * to a quarter of the silhouette moves between any two of them. Cutting
+ * between them flickers; cross-dissolving turns the same difference into the
+ * churn a storm should have. Frames are ordered on the sheet by similarity so
+ * each dissolve is the shortest one available.
+ */
+const SPIN_FPS = { suck: 7, storm: 11 };
+
+/**
+ * Where in each frame's slot the dissolve happens. Held flat for the first
+ * two thirds and crossed quickly at the end: a dissolve running the whole slot
+ * leaves two clouds visible at once for most of the cycle, which reads as a
+ * double exposure rather than motion.
+ */
+const DISSOLVE_FROM = 0.66;
+
+/** Part of the funnel is drawn over the players, so victims look enveloped. */
+const FRONT_ALPHA = 0.34;
 
 /**
  * The tornado ultimate.
@@ -24,15 +59,13 @@ export class Vortex {
     this.t = 0;
     this.alive = true;
     this.spin = 0;
+    this.anim = 0;              // frame cursor into the spin cycle
+    this.strike = 0;            // 1 on a bolt, decays — flashes the strike frame
     this.boltT = 0;
     this.bolts = [];            // cosmetic lightning arcs
     this.caught = new Set();    // player indices currently inside the eye
     this.rng = rng;
 
-    this.arms = [];
-    for (let i = 0; i < 5; i++) {
-      this.arms.push({ a: (i / 5) * TAU, speed: 1 + (i % 3) * 0.25, width: 3 - i * 0.3 });
-    }
     this.motes = [];
     for (let i = 0; i < 46; i++) {
       this.motes.push({
@@ -73,7 +106,10 @@ export class Vortex {
   /** @returns {'eject'|null} 'eject' on the frame the storm ends. */
   update(dt) {
     this.t += dt;
-    this.spin += dt * (this.phase === VORTEX_PHASE.STORM ? 15 : 9);
+    const storm = this.phase === VORTEX_PHASE.STORM;
+    this.spin += dt * (storm ? 15 : 9);
+    this.anim += dt * (storm ? SPIN_FPS.storm : SPIN_FPS.suck);
+    this.strike = Math.max(0, this.strike - dt * 5);
 
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       this.bolts[i].life -= dt;
@@ -102,6 +138,88 @@ export class Vortex {
       });
     }
     this.bolts.push({ pts, life: 0.16, max: 0.16 });
+    this.strike = 1;
+  }
+
+  // --------------------------------------------------------------- drawing
+  /**
+   * How far the funnel has spun up. The art appears small and faint the
+   * instant the suck starts and reaches full size as the pull does, so the
+   * silhouette is always telling the truth about how much of it is live.
+   */
+  get _funnel() {
+    const storm = this.phase === VORTEX_PHASE.STORM;
+    if (storm) {
+      return { scale: 1, alpha: 1 - this.phaseK * 0.12, storm };
+    }
+    const k = this.phaseK;
+    return { scale: 0.52 + 0.48 * k, alpha: Math.min(1, k * 2.6), storm };
+  }
+
+  /**
+   * The funnel, cross-dissolved between two frames of the cycle. Called twice
+   * a frame — once under the players and once over them at low alpha — so a
+   * victim held in the eye reads as inside the column rather than pasted on
+   * top of it or hidden behind it.
+   */
+  _drawFunnel(ctx, alphaMult, composite) {
+    const { scale, alpha } = this._funnel;
+    const w = this.r * FUNNEL_WIDTH * scale;
+    const a = alpha * alphaMult;
+    if (a <= 0.01) return;
+
+    const base = Math.floor(this.anim) % SPIN_FRAMES;
+    const next = (base + 1) % SPIN_FRAMES;
+    const raw = clamp((this.anim - Math.floor(this.anim) - DISSOLVE_FROM) / (1 - DISSOLVE_FROM), 0, 1);
+    const mix = raw * raw * (3 - 2 * raw);        // smoothstep
+    // A slow lean, so a funnel sitting still on screen still feels alive.
+    const rotate = Math.sin(this.spin * 0.22) * 0.045;
+
+    const o = { composite, rotate };
+    const name = FUNNEL_SPRITE[this.owner];
+    if (!drawFrame(ctx, name, base, this.x, this.y, w, { ...o, alpha: a })) {
+      this._drawFallbackEye(ctx, a);
+      return;
+    }
+    drawFrame(ctx, name, next, this.x, this.y, w, { ...o, alpha: a * mix });
+
+    // The strike cell, punched in additively while a bolt is live.
+    if (this.strike > 0.01) {
+      drawFrame(ctx, FUNNEL_SPRITE[this.owner], STRIKE_FRAME, this.x, this.y, w, {
+        rotate, composite: 'lighter', alpha: this.strike * 0.5 * alphaMult,
+      });
+    }
+  }
+
+  /**
+   * Used only if the funnel sheet never loaded. The motes and the lightning
+   * still draw either way, but on their own they do not say where the pull
+   * reaches — this puts the eye and its edge back.
+   */
+  _drawFallbackEye(ctx, a) {
+    const t = TEAMS[this.owner];
+    const rr = this.activeRadius;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, rr);
+    g.addColorStop(0, hexA('#ffffff', 0.4 * a));
+    g.addColorStop(0.22, hexA(t.accent, 0.3 * a));
+    g.addColorStop(0.7, hexA(t.primary, 0.16 * a));
+    g.addColorStop(1, hexA(t.primary, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, rr, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = hexA(t.primary, 0.5 * a);
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /** The column itself, under the fighters. */
+  drawBehind(ctx) {
+    if (this.phase === VORTEX_PHASE.TELEGRAPH || this.phase === VORTEX_PHASE.DONE) return;
+    this._drawFunnel(ctx, 1, null);
   }
 
   draw(ctx, time) {
@@ -109,41 +227,17 @@ export class Vortex {
     if (this.phase === VORTEX_PHASE.TELEGRAPH) { this._drawTelegraph(ctx, t); return; }
     if (this.phase === VORTEX_PHASE.DONE) return;
 
-    const storm = this.phase === VORTEX_PHASE.STORM;
+    const { storm, alpha: fade } = this._funnel;
     const rr = this.activeRadius;
-    const fade = storm ? 1 - this.phaseK * 0.15 : Math.min(1, this.phaseK * 3);
+
+    // Front half of the column, over the fighters.
+    this._drawFunnel(ctx, FRONT_ALPHA, null);
 
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
 
-    // Eye glow
-    const g = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, rr);
-    g.addColorStop(0, hexA('#ffffff', (storm ? 0.5 : 0.28) * fade));
-    g.addColorStop(0.22, hexA(t.accent, 0.3 * fade));
-    g.addColorStop(0.7, hexA(t.primary, 0.16 * fade));
-    g.addColorStop(1, hexA(t.primary, 0));
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(this.x, this.y, rr, 0, TAU);
-    ctx.fill();
-
-    // Spiral arms
-    for (const arm of this.arms) {
-      ctx.strokeStyle = hexA(storm ? '#ffffff' : t.accent, 0.30 * fade);
-      ctx.lineWidth = arm.width;
-      ctx.beginPath();
-      for (let i = 0; i <= 34; i++) {
-        const k = i / 34;
-        const ang = arm.a + this.spin * arm.speed + k * 8.5;
-        const d = rr * k;
-        const px = this.x + Math.cos(ang) * d;
-        const py = this.y + Math.sin(ang) * d * 0.92;
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
-    }
-
-    // Debris orbiting inward
+    // Debris orbiting inward — the clearest read on where the pull reaches,
+    // and the sprite alone does not show the boundary moving.
     for (const m of this.motes) {
       const ang = m.a + this.spin * m.speed;
       const d = rr * m.dist * (storm ? 0.55 + 0.25 * Math.sin(time * 6 + m.a) : 1);
@@ -154,13 +248,6 @@ export class Vortex {
       ctx.arc(px, py, m.size, 0, TAU);
       ctx.fill();
     }
-
-    // Rim
-    ctx.strokeStyle = hexA(t.primary, 0.5 * fade);
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(this.x, this.y, rr, 0, TAU);
-    ctx.stroke();
 
     // Lightning
     for (const b of this.bolts) {

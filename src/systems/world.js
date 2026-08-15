@@ -1045,6 +1045,9 @@ export class MatchWorld {
 
     this.projectiles.forEachActive((p) => p.draw(ctx));
 
+    // The funnel straddles the fighters: column behind, a veil of it in front.
+    for (const v of this.vortices) v.drawBehind(ctx);
+
     for (let i = 0; i < 2; i++) {
       const p = this.players[i];
       if (localPlayers.includes(i)) p.drawAimIndicator(ctx, this.time);
